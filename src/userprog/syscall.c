@@ -11,6 +11,9 @@
 #include "threads/vaddr.h"
 #include "userprog/pagedir.h"
 #include "userprog/process.h"
+#ifdef VM
+#include "vm/page.h"
+#endif
 
 #ifdef VM
 #include <round.h>
@@ -72,6 +75,7 @@ terminate_invalid_process (void)
 }
 
 static void
+<<<<<<< HEAD
 ensure_user_page (const void *uaddr, bool write)
 {
   struct thread *cur = thread_current ();
@@ -102,6 +106,18 @@ ensure_user_page (const void *uaddr, bool write)
   if (pagedir_get_page (cur->pagedir, uaddr) == NULL)
     terminate_invalid_process ();
 #endif
+=======
+ensure_user_page (const void *uaddr)
+{
+  struct thread *cur = thread_current ();
+  if (pagedir_get_page (cur->pagedir, uaddr) != NULL)
+    return;
+#ifdef VM
+  if (spt_load_page (&cur->spt, pg_round_down (uaddr)))
+    return;
+#endif
+  terminate_invalid_process ();
+>>>>>>> project3
 }
 
 static void
@@ -109,7 +125,11 @@ validate_user_addr (const void *uaddr)
 {
   if (uaddr == NULL || !is_user_vaddr (uaddr))
     terminate_invalid_process ();
+<<<<<<< HEAD
   ensure_user_page (uaddr, false);
+=======
+  ensure_user_page (uaddr);
+>>>>>>> project3
 }
 
 static void
@@ -137,8 +157,12 @@ validate_user_range_ex (const void *uaddr, size_t size, bool write)
   const uint8_t *page = (const uint8_t *) pg_round_down (start);
   while (page <= end)
     {
+<<<<<<< HEAD
       const void *check_addr = (page < start) ? start : page;
       ensure_user_page (check_addr, write);
+=======
+      ensure_user_page (page);
+>>>>>>> project3
       page += PGSIZE;
     }
 }

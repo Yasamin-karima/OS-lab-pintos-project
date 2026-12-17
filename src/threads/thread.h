@@ -5,6 +5,9 @@
 #include <list.h>
 #include <stdint.h>
 #include "threads/synch.h"
+#ifdef VM
+#include <hash.h>
+#endif
 
 struct lock;
 struct file;
@@ -16,6 +19,17 @@ struct fd_entry
     struct file *file;
     struct list_elem elem;
   };
+#endif
+
+#ifdef VM
+struct mmap_entry
+{
+  int mapid;
+  struct file *file;
+  void *addr;
+  size_t page_cnt;
+  struct list_elem elem;
+};
 #endif
 
 #ifdef VM
@@ -156,6 +170,7 @@ struct thread
 #endif
 
 #ifdef VM
+    /* Owned by vm/page.c. */
     struct hash spt;
     void *user_esp;
     struct list mmap_list;

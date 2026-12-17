@@ -19,6 +19,10 @@
 #include "threads/palloc.h"
 #include "threads/thread.h"
 #include "threads/vaddr.h"
+#ifdef VM
+#include "vm/frame.h"
+#include "vm/page.h"
+#endif
 
 struct exec_args
   {
@@ -217,6 +221,7 @@ process_exit (void)
   /* Unmap all remaining mmap regions (writing back dirty pages) BEFORE
      destroying the SPT and pagedir. */
   syscall_munmap_all ();
+  /* Destroy SPT before closing exec_file and destroying pagedir. */
   spt_destroy (&cur->spt);
 #endif
 
@@ -374,6 +379,10 @@ load (const char *file_name, void (**eip) (void), void **esp,
   t->pagedir = pagedir_create ();
   if (t->pagedir == NULL) 
     return false;
+#ifdef VM
+  if (!spt_init (&t->spt))
+    return false;
+#endif
   process_activate ();
 
   /* Open executable file. */
@@ -551,7 +560,9 @@ load_segment (struct file *file, off_t ofs, uint8_t *upage,
   ASSERT (pg_ofs (upage) == 0);
   ASSERT (ofs % PGSIZE == 0);
 
+#ifndef VM
   file_seek (file, ofs);
+#endif
   while (read_bytes > 0 || zero_bytes > 0) 
     {
       /* Calculate how to fill this page.
@@ -560,6 +571,12 @@ load_segment (struct file *file, off_t ofs, uint8_t *upage,
       size_t page_read_bytes = read_bytes < PGSIZE ? read_bytes : PGSIZE;
       size_t page_zero_bytes = PGSIZE - page_read_bytes;
 
+#ifdef VM
+      if (!spt_insert_file (&thread_current ()->spt, upage, file, ofs,
+                            page_read_bytes, page_zero_bytes, writable))
+        return false;
+      ofs += page_read_bytes;
+#else
       /* Get a page of memory. */
       uint8_t *kpage = palloc_get_page (PAL_USER);
       if (kpage == NULL)
@@ -579,6 +596,7 @@ load_segment (struct file *file, off_t ofs, uint8_t *upage,
           palloc_free_page (kpage);
           return false; 
         }
+#endif
 
       /* Advance. */
       read_bytes -= page_read_bytes;
@@ -595,11 +613,24 @@ setup_stack (void **esp, int argc, char **argv)
 {
   uint8_t *kpage;
   bool success = false;
+  void *upage = ((uint8_t *) PHYS_BASE) - PGSIZE;
 
+#ifdef VM
+  kpage = frame_alloc (PAL_USER | PAL_ZERO, upage);
+#else
   kpage = palloc_get_page (PAL_USER | PAL_ZERO);
+#endif
   if (kpage != NULL) 
     {
-      success = install_page (((uint8_t *) PHYS_BASE) - PGSIZE, kpage, true);
+      success = install_page (upage, kpage, true);
+#ifdef VM
+      if (success && !spt_install_frame (&thread_current ()->spt, upage,
+                                         kpage, true))
+        {
+          pagedir_clear_page (thread_current ()->pagedir, upage);
+          success = false;
+        }
+#endif
       if (success)
         {
           *esp = PHYS_BASE;
@@ -643,7 +674,11 @@ setup_stack (void **esp, int argc, char **argv)
           *(void **) *esp = NULL;
         }
       else
+#ifdef VM
+        frame_free (kpage);
+#else
         palloc_free_page (kpage);
+#endif
     }
   return success;
 }
