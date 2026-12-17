@@ -7,4 +7,8 @@ extern struct lock filesys_lock;
 
 void syscall_init (void);
 
+#ifdef VM
+void syscall_munmap_all (void);
+#endif
+
 #endif /**< userprog/syscall.h */

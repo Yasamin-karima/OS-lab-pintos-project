@@ -149,6 +149,19 @@ page_fault (struct intr_frame *f)
   write = (f->error_code & PF_W) != 0;
   user = (f->error_code & PF_U) != 0;
 
+  #ifdef VM
+  if (not_present && fault_addr != NULL && is_user_vaddr (fault_addr)) {
+   struct thread *cur = thread_current ();
+   if (cur->pagedir != NULL) {
+      if (spt_load_page (&cur->spt, pg_round_down (fault_addr)))
+         return;
+      void *esp = user ? f->esp : cur->user_esp;
+      if (spt_is_valid_stack_access (fault_addr, esp) && spt_grow_stack (&cur->spt, fault_addr))
+         return;
+   }
+  }
+  #endif
+
   if (user || is_user_vaddr (fault_addr))
     {
       thread_current ()->exit_status = -1;

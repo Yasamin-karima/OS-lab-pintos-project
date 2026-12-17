@@ -18,6 +18,17 @@ struct fd_entry
   };
 #endif
 
+#ifdef VM
+struct mmap_entry
+{
+  int mapid;
+  struct file *file;
+  void *addr;
+  size_t page_cnt;
+  struct list_elem elem;
+};
+#endif
+
 /** States in a thread's life cycle. */
 enum thread_status
   {
@@ -142,6 +153,13 @@ struct thread
     struct list fd_list;                /**< List of open file descriptors (struct fd_entry). */
     int next_fd;                        /**< Next fd number to assign (starts at 2). */
     struct file *exec_file;             /**< Open executable file of this process. */
+#endif
+
+#ifdef VM
+    struct hash spt;
+    void *user_esp;
+    struct list mmap_list;
+    int next_mapid;
 #endif
 
     /* Owned by thread.c. */

@@ -213,6 +213,13 @@ process_exit (void)
   if (lock_held_by_current_thread (&filesys_lock))
     lock_release (&filesys_lock);
 
+  #ifdef VM
+  /* Unmap all remaining mmap regions (writing back dirty pages) BEFORE
+     destroying the SPT and pagedir. */
+  syscall_munmap_all ();
+  spt_destroy (&cur->spt);
+#endif
+
   /* Close all open file descriptors and the executable file. */
   lock_acquire (&filesys_lock);
   while (!list_empty (&cur->fd_list))
@@ -450,28 +457,27 @@ load (const char *file_name, void (**eip) (void), void **esp,
         }
     }
 
+  file_deny_write (file);
+  lock_release (&filesys_lock);    
+
   /* Set up stack. */
   if (!setup_stack (esp, argc, argv))
-    goto done;
+    {
+      lock_acquire (&filesys_lock);
+      goto done;
+    }
 
   /* Start address. */
   *eip = (void (*) (void)) ehdr.e_entry;
-
-  success = true;
+  t->exec_file = file;
+  return true
 
  done:
-  /* We arrive here whether the load is successful or not. */
-  if (success)
-    {
-      file_deny_write (file);
-      t->exec_file = file;
-    }
-  else
-    {
-      file_close (file);
-    }
+  /* We arrive here on failure with filesys_lock held. */
+  if (file != NULL)
+    file_close (file);
   lock_release (&filesys_lock);
-  return success;
+  return false;
 }
 
 /** load() helpers. */
