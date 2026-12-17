@@ -21,28 +21,6 @@ struct fd_entry
   };
 #endif
 
-#ifdef VM
-struct mmap_entry
-{
-  int mapid;
-  struct file *file;
-  void *addr;
-  size_t page_cnt;
-  struct list_elem elem;
-};
-#endif
-
-#ifdef VM
-struct mmap_entry
-{
-  int mapid;
-  struct file *file;
-  void *addr;
-  size_t page_cnt;
-  struct list_elem elem;
-};
-#endif
-
 /** States in a thread's life cycle. */
 enum thread_status
   {
@@ -170,11 +148,9 @@ struct thread
 #endif
 
 #ifdef VM
-    /* Owned by vm/page.c. */
-    struct hash spt;
-    void *user_esp;
-    struct list mmap_list;
-    int next_mapid;
+    /* Owned by vm/page.c and userprog/syscall.c. */
+    struct hash spt;                    /**< Supplemental page table. */
+    void *user_esp;                     /**< Saved user stack pointer on syscall. */
 #endif
 
     /* Owned by thread.c. */

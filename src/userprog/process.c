@@ -218,9 +218,6 @@ process_exit (void)
     lock_release (&filesys_lock);
 
   #ifdef VM
-  /* Unmap all remaining mmap regions (writing back dirty pages) BEFORE
-     destroying the SPT and pagedir. */
-  syscall_munmap_all ();
   /* Destroy SPT before closing exec_file and destroying pagedir. */
   spt_destroy (&cur->spt);
 #endif
@@ -372,7 +369,6 @@ load (const char *file_name, void (**eip) (void), void **esp,
   struct Elf32_Ehdr ehdr;
   struct file *file = NULL;
   off_t file_ofs;
-  bool success = false;
   int i;
 
   /* Allocate and activate page directory. */
@@ -479,9 +475,9 @@ load (const char *file_name, void (**eip) (void), void **esp,
   /* Start address. */
   *eip = (void (*) (void)) ehdr.e_entry;
   t->exec_file = file;
-  return true
+  return true;
 
- done:
+done:
   /* We arrive here on failure with filesys_lock held. */
   if (file != NULL)
     file_close (file);

@@ -1,20 +1,3 @@
-<<<<<<< HEAD
-#define STACK_MAX_SIZE (8 * 1024 * 1024)
-
-bool spt_is_valid_stack_access (const void *addr, const void *esp);
-bool spt_grow_stack (struct hash *spt, void *addr);
-bool spt_insert_mmap (struct hash *spt, void *upage, struct file *file,
-                      off_t ofs, uint32_t read_bytes, uint32_t zero_bytes);
-void spt_remove_page (struct hash *spt, void *upage);
-
-enum page_type
-{
-    PAGE_ZERO,
-    PAGE_FILE,
-    PAGE_SWAP,
-    PAGE_MMAP
-};
-=======
 #ifndef VM_PAGE_H
 #define VM_PAGE_H
 
@@ -23,13 +6,16 @@ enum page_type
 #include <stdint.h>
 #include "filesys/off_t.h"
 
+/** Maximum user stack size (8 MB). */
+#define STACK_MAX_SIZE (8 * 1024 * 1024)
+
 struct file;
 
 /** Backing source of a virtual memory page in a process's SPT. */
 enum page_type
   {
     PAGE_ZERO,    /**< All-zero page (BSS, stack, or zero-filled segment). */
-    PAGE_FILE,    /**< Page backed by a file (executable segment or mmap). */
+    PAGE_FILE,    /**< Page backed by a file (executable segment). */
     PAGE_SWAP     /**< Page swapped out to disk (used in Phase 3). */
   };
 
@@ -66,5 +52,7 @@ bool spt_install_frame (struct hash *spt, void *upage, void *kpage,
                         bool writable);
 bool spt_load_page (struct hash *spt, void *upage);
 
+bool spt_is_valid_stack_access (const void *addr, const void *esp);
+bool spt_grow_stack (struct hash *spt, void *addr);
+
 #endif /**< vm/page.h */
->>>>>>> project3

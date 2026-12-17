@@ -11,13 +11,8 @@
 #include "threads/vaddr.h"
 #include "userprog/pagedir.h"
 #include "userprog/process.h"
-#ifdef VM
-#include "vm/page.h"
-#endif
 
 #ifdef VM
-#include <round.h>
-#include "vm/frame.h"
 #include "vm/page.h"
 #endif
 
@@ -31,12 +26,6 @@ static void validate_user_range (const void *uaddr, size_t size);
 static void validate_user_range_ex (const void *uaddr, size_t size, bool write);
 static void validate_user_string (const char *str);
 static struct fd_entry *get_fd_entry (int fd);
-#ifdef VM
-static int sys_mmap (int fd, void *addr);
-static void sys_munmap (int mapid);
-static struct mmap_entry *get_mmap_entry (int mapid);
-static void do_munmap (struct thread *cur, struct mmap_entry *me);
-#endif
 
 
 
@@ -75,7 +64,6 @@ terminate_invalid_process (void)
 }
 
 static void
-<<<<<<< HEAD
 ensure_user_page (const void *uaddr, bool write)
 {
   struct thread *cur = thread_current ();
@@ -106,18 +94,6 @@ ensure_user_page (const void *uaddr, bool write)
   if (pagedir_get_page (cur->pagedir, uaddr) == NULL)
     terminate_invalid_process ();
 #endif
-=======
-ensure_user_page (const void *uaddr)
-{
-  struct thread *cur = thread_current ();
-  if (pagedir_get_page (cur->pagedir, uaddr) != NULL)
-    return;
-#ifdef VM
-  if (spt_load_page (&cur->spt, pg_round_down (uaddr)))
-    return;
-#endif
-  terminate_invalid_process ();
->>>>>>> project3
 }
 
 static void
@@ -125,11 +101,7 @@ validate_user_addr (const void *uaddr)
 {
   if (uaddr == NULL || !is_user_vaddr (uaddr))
     terminate_invalid_process ();
-<<<<<<< HEAD
   ensure_user_page (uaddr, false);
-=======
-  ensure_user_page (uaddr);
->>>>>>> project3
 }
 
 static void
@@ -157,12 +129,8 @@ validate_user_range_ex (const void *uaddr, size_t size, bool write)
   const uint8_t *page = (const uint8_t *) pg_round_down (start);
   while (page <= end)
     {
-<<<<<<< HEAD
       const void *check_addr = (page < start) ? start : page;
       ensure_user_page (check_addr, write);
-=======
-      ensure_user_page (page);
->>>>>>> project3
       page += PGSIZE;
     }
 }
@@ -430,195 +398,9 @@ syscall_handler (struct intr_frame *f)
           }
       }
       break;
-      
-#ifdef VM
-    case SYS_MMAP:
-      validate_user_range ((const uint8_t *) f->esp + 4,
-                          sizeof (int) + sizeof (void *));
-      {
-        int fd = *((int *) f->esp + 1);
-        void *addr = (void *) *((uintptr_t *) f->esp + 2);
-        f->eax = sys_mmap (fd, addr);
-      }
-      break;
-
-    case SYS_MUNMAP:
-      validate_user_range ((const uint8_t *) f->esp + 4, sizeof (int));
-      {
-        int mapid = *((int *) f->esp + 1);
-        sys_munmap (mapid);
-      }
-      break;
-#endif
 
     default:
       terminate_invalid_process ();
       break;
     }
 }
-
-
-#ifdef VM
-static struct mmap_entry *
-get_mmap_entry (int mapid)
-{
-  struct thread *cur = thread_current ();
-  struct list_elem *e;
-
-  for (e = list_begin (&cur->mmap_list); e != list_end (&cur->mmap_list);
-       e = list_next (e))
-    {
-      struct mmap_entry *me = list_entry (e, struct mmap_entry, elem);
-      if (me->mapid == mapid)
-        return me;
-    }
-  return NULL;
-}
-
-static void
-do_munmap (struct thread *cur, struct mmap_entry *me)
-{
-  size_t i;
-  for (i = 0; i < me->page_cnt; i++)
-    {
-      void *upage = (uint8_t *) me->addr + i * PGSIZE;
-      struct spt_entry *spte = spt_find_page (&cur->spt, upage);
-      if (spte == NULL)
-        continue;
-
-      /* Pin if currently loaded so eviction cannot race with write-back. */
-      if (frame_pin_by_spte (spte) && spte->kpage != NULL)
-        {
-          bool dirty = (cur->pagedir != NULL)
-                       && pagedir_is_dirty (cur->pagedir, upage);
-          if (dirty)
-            {
-              lock_acquire (&filesys_lock);
-              file_write_at (me->file, spte->kpage,
-                             spte->read_bytes, spte->ofs);
-              lock_release (&filesys_lock);
-            }
-          if (cur->pagedir != NULL)
-            pagedir_clear_page (cur->pagedir, upage);
-          frame_free (spte->kpage);
-        }
-
-      spt_remove_page (&cur->spt, upage);
-    }
-
-  list_remove (&me->elem);
-  lock_acquire (&filesys_lock);
-  file_close (me->file);
-  lock_release (&filesys_lock);
-  free (me);
-}
-
-static int
-sys_mmap (int fd, void *addr)
-{
-  /* 1. Validate fd (cannot map stdin/stdout) and address alignment/bounds. */
-  if (fd < 2 || addr == NULL || !is_user_vaddr (addr) || pg_ofs (addr) != 0)
-    return -1;
-
-  struct fd_entry *fde = get_fd_entry (fd);
-  if (fde == NULL)
-    return -1;
-
-  lock_acquire (&filesys_lock);
-  off_t file_len = file_length (fde->file);
-  lock_release (&filesys_lock);
-
-  if (file_len <= 0)
-    return -1;
-
-  size_t page_cnt = ((size_t) file_len + PGSIZE - 1) / PGSIZE;
-  uintptr_t start = (uintptr_t) addr;
-  uintptr_t total_bytes = (uintptr_t) page_cnt * PGSIZE;
-
-  /* Check arithmetic wrap-around, kernel space, and stack region boundary. */
-  if (total_bytes / PGSIZE != page_cnt
-      || start + total_bytes < start
-      || start + total_bytes > (uintptr_t) PHYS_BASE - STACK_MAX_SIZE)
-    return -1;
-
-  /* 2. Ensure no page in [addr, addr + page_cnt * PGSIZE) overlaps any
-        existing SPT entry (code, data, bss, stack, or another mmap). */
-  struct thread *cur = thread_current ();
-  size_t i;
-  for (i = 0; i < page_cnt; i++)
-    {
-      void *upage = (uint8_t *) addr + i * PGSIZE;
-      if (spt_find_page (&cur->spt, upage) != NULL)
-        return -1;
-    }
-
-  /* 3. Reopen the file so close(fd) does not invalidate the mapping. */
-  lock_acquire (&filesys_lock);
-  struct file *reopened = file_reopen (fde->file);
-  lock_release (&filesys_lock);
-  if (reopened == NULL)
-    return -1;
-
-  struct mmap_entry *me = malloc (sizeof *me);
-  if (me == NULL)
-    {
-      lock_acquire (&filesys_lock);
-      file_close (reopened);
-      lock_release (&filesys_lock);
-      return -1;
-    }
-
-  /* 4. Lazily register all PAGE_MMAP entries in SPT; roll back on OOM. */
-  for (i = 0; i < page_cnt; i++)
-    {
-      void *upage = (uint8_t *) addr + i * PGSIZE;
-      off_t ofs = (off_t) (i * PGSIZE);
-      uint32_t read_bytes = ((off_t) file_len - ofs >= PGSIZE)
-                            ? PGSIZE : (uint32_t) (file_len - ofs);
-      uint32_t zero_bytes = PGSIZE - read_bytes;
-
-      if (!spt_insert_mmap (&cur->spt, upage, reopened, ofs,
-                            read_bytes, zero_bytes))
-        {
-          size_t j;
-          for (j = 0; j < i; j++)
-            spt_remove_page (&cur->spt, (uint8_t *) addr + j * PGSIZE);
-          free (me);
-          lock_acquire (&filesys_lock);
-          file_close (reopened);
-          lock_release (&filesys_lock);
-          return -1;
-        }
-    }
-
-  me->mapid = cur->next_mapid++;
-  me->file = reopened;
-  me->addr = addr;
-  me->page_cnt = page_cnt;
-  list_push_back (&cur->mmap_list, &me->elem);
-
-  return me->mapid;
-}
-
-static void
-sys_munmap (int mapid)
-{
-  struct thread *cur = thread_current ();
-  struct mmap_entry *me = get_mmap_entry (mapid);
-  if (me != NULL)
-    do_munmap (cur, me);
-}
-
-/** Unmaps all active memory mappings of the current process on exit. */
-void
-syscall_munmap_all (void)
-{
-  struct thread *cur = thread_current ();
-  while (!list_empty (&cur->mmap_list))
-    {
-      struct mmap_entry *me = list_entry (list_front (&cur->mmap_list),
-                                          struct mmap_entry, elem);
-      do_munmap (cur, me);
-    }
-}
-#endif
