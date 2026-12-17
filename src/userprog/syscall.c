@@ -11,6 +11,9 @@
 #include "threads/vaddr.h"
 #include "userprog/pagedir.h"
 #include "userprog/process.h"
+#ifdef VM
+#include "vm/page.h"
+#endif
 
 struct lock filesys_lock;
 
@@ -56,12 +59,24 @@ terminate_invalid_process (void)
 }
 
 static void
+ensure_user_page (const void *uaddr)
+{
+  struct thread *cur = thread_current ();
+  if (pagedir_get_page (cur->pagedir, uaddr) != NULL)
+    return;
+#ifdef VM
+  if (spt_load_page (&cur->spt, pg_round_down (uaddr)))
+    return;
+#endif
+  terminate_invalid_process ();
+}
+
+static void
 validate_user_addr (const void *uaddr)
 {
   if (uaddr == NULL || !is_user_vaddr (uaddr))
     terminate_invalid_process ();
-  if (pagedir_get_page (thread_current ()->pagedir, uaddr) == NULL)
-    terminate_invalid_process ();
+  ensure_user_page (uaddr);
 }
 
 static void
@@ -89,8 +104,7 @@ validate_user_range (const void *uaddr, size_t size)
   const uint8_t *page = (const uint8_t *) pg_round_down (start);
   while (page <= end)
     {
-      if (pagedir_get_page (thread_current ()->pagedir, page) == NULL)
-        terminate_invalid_process ();
+      ensure_user_page (page);
       page += PGSIZE;
     }
 }

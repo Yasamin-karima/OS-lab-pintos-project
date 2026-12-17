@@ -5,6 +5,9 @@
 #include <list.h>
 #include <stdint.h>
 #include "threads/synch.h"
+#ifdef VM
+#include <hash.h>
+#endif
 
 struct lock;
 struct file;
@@ -142,6 +145,11 @@ struct thread
     struct list fd_list;                /**< List of open file descriptors (struct fd_entry). */
     int next_fd;                        /**< Next fd number to assign (starts at 2). */
     struct file *exec_file;             /**< Open executable file of this process. */
+#endif
+
+#ifdef VM
+    /* Owned by vm/page.c. */
+    struct hash spt;                    /**< Supplemental page table. */
 #endif
 
     /* Owned by thread.c. */

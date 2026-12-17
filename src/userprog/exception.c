@@ -5,6 +5,9 @@
 #include "threads/interrupt.h"
 #include "threads/thread.h"
 #include "threads/vaddr.h"
+#ifdef VM
+#include "vm/page.h"
+#endif
 
 /** Number of page faults processed. */
 static long long page_fault_cnt;
@@ -141,13 +144,20 @@ page_fault (struct intr_frame *f)
      be assured of reading CR2 before it changed). */
   intr_enable ();
 
-  /* Count page faults. */
-  page_fault_cnt++;
-
   /* Determine cause. */
   not_present = (f->error_code & PF_P) == 0;
   write = (f->error_code & PF_W) != 0;
   user = (f->error_code & PF_U) != 0;
+
+#ifdef VM
+  if (not_present && fault_addr != NULL && is_user_vaddr (fault_addr))
+    {
+      struct thread *cur = thread_current ();
+      if (cur->pagedir != NULL
+          && spt_load_page (&cur->spt, pg_round_down (fault_addr)))
+        return;
+    }
+#endif
 
   if (user || is_user_vaddr (fault_addr))
     {
