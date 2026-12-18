@@ -607,75 +607,87 @@ load_segment (struct file *file, off_t ofs, uint8_t *upage,
 static bool
 setup_stack (void **esp, int argc, char **argv) 
 {
-  uint8_t *kpage;
   bool success = false;
   void *upage = ((uint8_t *) PHYS_BASE) - PGSIZE;
 
 #ifdef VM
-  kpage = frame_alloc (PAL_USER | PAL_ZERO, upage);
+  struct thread *cur = thread_current ();
+  if (spt_insert_zero (&cur->spt, upage, true))
+    {
+      /* Keep the initial stack frame pinned while pushing argv/argc so
+         another thread cannot evict it mid-setup. */
+      if (spt_load_page_ex (&cur->spt, upage, true))
+        success = true;
+      else
+        {
+          struct spt_entry *spte = spt_find_page (&cur->spt, upage);
+          if (spte != NULL)
+            {
+              hash_delete (&cur->spt, &spte->hash_elem);
+              free (spte);
+            }
+        }
+    }
 #else
-  kpage = palloc_get_page (PAL_USER | PAL_ZERO);
-#endif
+  uint8_t *kpage = palloc_get_page (PAL_USER | PAL_ZERO);
   if (kpage != NULL) 
     {
       success = install_page (upage, kpage, true);
-#ifdef VM
-      if (success && !spt_install_frame (&thread_current ()->spt, upage,
-                                         kpage, true))
-        {
-          pagedir_clear_page (thread_current ()->pagedir, upage);
-          success = false;
-        }
-#endif
-      if (success)
-        {
-          *esp = PHYS_BASE;
-          uintptr_t arg_addrs[128];
-          int i;
-
-          /* Push argument strings in reverse order. */
-          for (i = argc - 1; i >= 0; i--)
-            {
-              size_t len = strlen (argv[i]) + 1;
-              *esp = (char *) *esp - len;
-              memcpy (*esp, argv[i], len);
-              arg_addrs[i] = (uintptr_t) *esp;
-            }
-
-          /* Word-align to multiple of 4 bytes. */
-          *esp = (void *) ((uintptr_t) *esp & ~3);
-
-          /* Null pointer sentinel argv[argc] = NULL. */
-          *esp = (char **) *esp - 1;
-          *(char **) *esp = NULL;
-
-          /* Push addresses of arguments in reverse order. */
-          for (i = argc - 1; i >= 0; i--)
-            {
-              *esp = (char **) *esp - 1;
-              *(char **) *esp = (char *) arg_addrs[i];
-            }
-
-          /* Push argv (pointer to argv[0]). */
-          char **argv_user = (char **) *esp;
-          *esp = (char ***) *esp - 1;
-          *(char ***) *esp = argv_user;
-
-          /* Push argc. */
-          *esp = (int *) *esp - 1;
-          *(int *) *esp = argc;
-
-          /* Push fake return address (NULL). */
-          *esp = (void **) *esp - 1;
-          *(void **) *esp = NULL;
-        }
-      else
-#ifdef VM
-        frame_free (kpage);
-#else
+      if (!success)
         palloc_free_page (kpage);
+    }
+#endif
+
+  if (success)
+    {
+      *esp = PHYS_BASE;
+      uintptr_t arg_addrs[128];
+      int i;
+
+      /* Push argument strings in reverse order. */
+      for (i = argc - 1; i >= 0; i--)
+        {
+          size_t len = strlen (argv[i]) + 1;
+          *esp = (char *) *esp - len;
+          memcpy (*esp, argv[i], len);
+          arg_addrs[i] = (uintptr_t) *esp;
+        }
+
+      /* Word-align to multiple of 4 bytes. */
+      *esp = (void *) ((uintptr_t) *esp & ~3);
+
+      /* Null pointer sentinel argv[argc] = NULL. */
+      *esp = (char **) *esp - 1;
+      *(char **) *esp = NULL;
+
+      /* Push addresses of arguments in reverse order. */
+      for (i = argc - 1; i >= 0; i--)
+        {
+          *esp = (char **) *esp - 1;
+          *(char **) *esp = (char *) arg_addrs[i];
+        }
+
+      /* Push argv (pointer to argv[0]). */
+      char **argv_user = (char **) *esp;
+      *esp = (char ***) *esp - 1;
+      *(char ***) *esp = argv_user;
+
+      /* Push argc. */
+      *esp = (int *) *esp - 1;
+      *(int *) *esp = argc;
+
+      /* Push fake return address (NULL). */
+      *esp = (void **) *esp - 1;
+      *(void **) *esp = NULL;
+
+#ifdef VM
+      /* Unpin the initial stack frame now that stack setup is complete. */
+      struct spt_entry *spte = spt_find_page (&cur->spt, upage);
+      if (spte != NULL && spte->kpage != NULL)
+        frame_unpin (spte->kpage);
 #endif
     }
+
   return success;
 }
 

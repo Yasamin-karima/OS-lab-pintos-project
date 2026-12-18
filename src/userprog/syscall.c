@@ -14,6 +14,7 @@
 
 #ifdef VM
 #include "vm/page.h"
+#include "vm/frame.h"
 #endif
 
 struct lock filesys_lock;
@@ -64,7 +65,7 @@ terminate_invalid_process (void)
 }
 
 static void
-ensure_user_page (const void *uaddr, bool write)
+ensure_user_page_ex (const void *uaddr, bool write, bool keep_pinned)
 {
   struct thread *cur = thread_current ();
 
@@ -75,9 +76,12 @@ ensure_user_page (const void *uaddr, bool write)
     {
       if (write && !spte->writable)
         terminate_invalid_process ();
-      if (pagedir_get_page (cur->pagedir, upage) != NULL)
-        return;
-      if (spt_load_page (&cur->spt, upage))
+      if (spte->is_loaded)
+        {
+          if (!keep_pinned || frame_pin_by_spte (spte))
+            return;
+        }
+      if (spt_load_page_ex (&cur->spt, upage, keep_pinned))
         return;
       terminate_invalid_process ();
     }
@@ -87,7 +91,15 @@ ensure_user_page (const void *uaddr, bool write)
 
   if (spt_is_valid_stack_access (uaddr, cur->user_esp)
       && spt_grow_stack (&cur->spt, upage))
-    return;
+    {
+      if (!keep_pinned)
+        return;
+      spte = spt_find_page (&cur->spt, upage);
+      if (spte != NULL
+          && (frame_pin_by_spte (spte)
+              || spt_load_page_ex (&cur->spt, upage, true)))
+        return;
+    }
 
   terminate_invalid_process ();
 #else
@@ -95,6 +107,52 @@ ensure_user_page (const void *uaddr, bool write)
     terminate_invalid_process ();
 #endif
 }
+
+static void
+ensure_user_page (const void *uaddr, bool write)
+{
+  ensure_user_page_ex (uaddr, write, false);
+}
+
+#ifdef VM
+static void
+pin_user_range (const void *uaddr, size_t size, bool write)
+{
+  if (size == 0)
+    return;
+
+  const uint8_t *start = (const uint8_t *) uaddr;
+  const uint8_t *end = start + size - 1;
+  const uint8_t *page = (const uint8_t *) pg_round_down (start);
+
+  while (page <= end)
+    {
+      const void *check_addr = (page < start) ? start : page;
+      ensure_user_page_ex (check_addr, write, true);
+      page += PGSIZE;
+    }
+}
+
+static void
+unpin_user_range (const void *uaddr, size_t size)
+{
+  if (size == 0)
+    return;
+
+  struct thread *cur = thread_current ();
+  const uint8_t *start = (const uint8_t *) uaddr;
+  const uint8_t *end = start + size - 1;
+  const uint8_t *page = (const uint8_t *) pg_round_down (start);
+
+  while (page <= end)
+    {
+      struct spt_entry *spte = spt_find_page (&cur->spt, page);
+      if (spte != NULL && spte->is_loaded && spte->kpage != NULL)
+        frame_unpin (spte->kpage);
+      page += PGSIZE;
+    }
+}
+#endif
 
 static void
 validate_user_addr (const void *uaddr)
@@ -306,9 +364,15 @@ syscall_handler (struct intr_frame *f)
                 f->eax = -1;
                 break;
               }
+#ifdef VM
+            pin_user_range (buffer, size, true);
+#endif
             lock_acquire (&filesys_lock);
             f->eax = file_read (entry->file, buffer, size);
             lock_release (&filesys_lock);
+#ifdef VM
+            unpin_user_range (buffer, size);
+#endif
           }
       }
       break;
@@ -345,9 +409,15 @@ syscall_handler (struct intr_frame *f)
                 f->eax = -1;
                 break;
               }
+#ifdef VM
+            pin_user_range (buffer, size, false);
+#endif
             lock_acquire (&filesys_lock);
             f->eax = file_write (entry->file, buffer, size);
             lock_release (&filesys_lock);
+#ifdef VM
+            unpin_user_range (buffer, size);
+#endif
           }
       }
       break;

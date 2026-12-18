@@ -10,6 +10,7 @@
 #include "userprog/pagedir.h"
 #include "userprog/syscall.h"
 #include "vm/frame.h"
+#include "vm/swap.h"
 
 static unsigned spt_hash_func (const struct hash_elem *e, void *aux UNUSED);
 static bool spt_less_func (const struct hash_elem *a,
@@ -39,12 +40,13 @@ static void
 spt_entry_destructor (struct hash_elem *e, void *aux UNUSED)
 {
   struct spt_entry *spte = hash_entry (e, struct spt_entry, hash_elem);
-  struct thread *cur = thread_current ();
+
+  if (spte->type == PAGE_SWAP && !spte->is_loaded)
+    swap_free (spte->swap_slot);
 
   if (spte->is_loaded && spte->kpage != NULL)
     {
-      /* Clear PTE before freeing frame so pagedir_destroy() does not
-         double-free this user page. */
+      struct thread *cur = thread_current ();
       if (cur->pagedir != NULL)
         pagedir_clear_page (cur->pagedir, spte->upage);
       frame_free (spte->kpage);
@@ -66,6 +68,10 @@ spt_destroy (struct hash *spt)
 {
   if (spt == NULL || spt->buckets == NULL)
     return;
+
+  /* Detach all physical frames owned by this process under frame_lock
+     before destroying SPT entries and pagedir. */
+  frame_free_process (thread_current ());
 
   hash_destroy (spt, spt_entry_destructor);
   spt->buckets = NULL;
@@ -171,29 +177,35 @@ spt_install_frame (struct hash *spt, void *upage, void *kpage, bool writable)
   return true;
 }
 
-/** Loads the page containing UPAGE from its backing source into a physical
-   frame and maps it into the current process's page directory. */
+/** Loads the page containing UPAGE into a physical frame and maps it into
+   pagedir. If KEEP_PINNED is true, leaves the frame pinned upon success. */
 bool
-spt_load_page (struct hash *spt, void *upage)
+spt_load_page_ex (struct hash *spt, void *upage, bool keep_pinned)
 {
   struct spt_entry *spte = spt_find_page (spt, upage);
   if (spte == NULL)
     return false;
 
   if (spte->is_loaded)
-    return true;
+    {
+      if (keep_pinned && frame_pin_by_spte (spte))
+        return true;
+      if (!keep_pinned)
+        return true;
+      /* If it was evicted just before pinning, fall through and reload it. */
+    }
 
   void *kpage = NULL;
   switch (spte->type)
     {
     case PAGE_ZERO:
-      kpage = frame_alloc (PAL_USER | PAL_ZERO, spte->upage);
+      kpage = frame_alloc (PAL_USER | PAL_ZERO, spte->upage, spte);
       if (kpage == NULL)
         return false;
       break;
 
     case PAGE_FILE:
-      kpage = frame_alloc (PAL_USER, spte->upage);
+      kpage = frame_alloc (PAL_USER, spte->upage, spte);
       if (kpage == NULL)
         return false;
 
@@ -220,8 +232,11 @@ spt_load_page (struct hash *spt, void *upage)
       break;
 
     case PAGE_SWAP:
-      /* Swap-in will be implemented in Phase 3. */
-      return false;
+      kpage = frame_alloc (PAL_USER, spte->upage, spte);
+      if (kpage == NULL)
+        return false;
+      swap_in (spte->swap_slot, kpage);
+      break;
 
     default:
       return false;
@@ -236,7 +251,17 @@ spt_load_page (struct hash *spt, void *upage)
 
   spte->kpage = kpage;
   spte->is_loaded = true;
+
+  if (!keep_pinned)
+    frame_unpin (kpage);
+
   return true;
+}
+
+bool
+spt_load_page (struct hash *spt, void *upage)
+{
+  return spt_load_page_ex (spt, upage, false);
 }
 
 bool

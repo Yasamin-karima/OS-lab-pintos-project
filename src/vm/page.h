@@ -9,6 +9,9 @@
 /** Maximum user stack size (8 MB). */
 #define STACK_MAX_SIZE (8 * 1024 * 1024)
 
+bool spt_load_page (struct hash *spt, void *upage);
+bool spt_load_page_ex (struct hash *spt, void *upage, bool keep_pinned);
+
 struct file;
 
 /** Backing source of a virtual memory page in a process's SPT. */
