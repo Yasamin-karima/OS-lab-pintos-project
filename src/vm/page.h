@@ -19,7 +19,8 @@ enum page_type
   {
     PAGE_ZERO,    /**< All-zero page (BSS, stack, or zero-filled segment). */
     PAGE_FILE,    /**< Page backed by a file (executable segment). */
-    PAGE_SWAP     /**< Page swapped out to disk (used in Phase 3). */
+    PAGE_SWAP,    /**< Page swapped out to disk (used in Phase 3). */
+    PAGE_MMAP     /**< Page backed by a memory-mapped file. */
   };
 
 /** Supplemental page table entry, keyed by page-aligned user virtual address. */
@@ -51,8 +52,9 @@ bool spt_insert_file (struct hash *spt, void *upage, struct file *file,
                       off_t ofs, uint32_t read_bytes, uint32_t zero_bytes,
                       bool writable);
 bool spt_insert_zero (struct hash *spt, void *upage, bool writable);
-bool spt_install_frame (struct hash *spt, void *upage, void *kpage,
-                        bool writable);
+bool spt_insert_mmap (struct hash *spt, void *upage, struct file *file,
+                      off_t ofs, uint32_t read_bytes, uint32_t zero_bytes);
+void spt_remove_page (struct hash *spt, void *upage);
 bool spt_load_page (struct hash *spt, void *upage);
 
 bool spt_is_valid_stack_access (const void *addr, const void *esp);

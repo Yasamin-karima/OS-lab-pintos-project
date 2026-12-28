@@ -21,6 +21,18 @@ struct fd_entry
   };
 #endif
 
+#ifdef VM
+/** Tracks a memory-mapped file region owned by a user process. */
+struct mmap_entry
+  {
+    int mapid;                  /**< Mapping identifier returned by SYS_MMAP. */
+    struct file *file;          /**< Reopened file handle for this mapping. */
+    void *addr;                 /**< Page-aligned start user virtual address. */
+    size_t page_cnt;            /**< Number of mapped pages. */
+    struct list_elem elem;      /**< Element in thread->mmap_list. */
+  };
+#endif
+
 /** States in a thread's life cycle. */
 enum thread_status
   {
@@ -151,6 +163,8 @@ struct thread
     /* Owned by vm/page.c and userprog/syscall.c. */
     struct hash spt;                    /**< Supplemental page table. */
     void *user_esp;                     /**< Saved user stack pointer on syscall. */
+    struct list mmap_list;              /**< List of active struct mmap_entry. */
+    int next_mapid;                     /**< Next mapping ID to assign. */
 #endif
 
     /* Owned by thread.c. */

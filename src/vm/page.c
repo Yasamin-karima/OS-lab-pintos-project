@@ -150,23 +150,27 @@ spt_insert_zero (struct hash *spt, void *upage, bool writable)
   return true;
 }
 
-/** Registers an already-allocated and mapped frame KPAGE for UPAGE in SPT
-   (used by setup_stack() for the initial stack page). */
+/** Registers a lazy memory-mapped file page (PAGE_MMAP, writable) in SPT. */
 bool
-spt_install_frame (struct hash *spt, void *upage, void *kpage, bool writable)
+spt_insert_mmap (struct hash *spt, void *upage, struct file *file, off_t ofs,
+                 uint32_t read_bytes, uint32_t zero_bytes)
 {
   ASSERT (pg_ofs (upage) == 0);
-  ASSERT (kpage != NULL);
+  ASSERT (read_bytes + zero_bytes == PGSIZE);
 
   struct spt_entry *spte = calloc (1, sizeof *spte);
   if (spte == NULL)
     return false;
 
   spte->upage = upage;
-  spte->type = PAGE_ZERO;
-  spte->writable = writable;
-  spte->is_loaded = true;
-  spte->kpage = kpage;
+  spte->type = PAGE_MMAP;
+  spte->writable = true;
+  spte->is_loaded = false;
+  spte->kpage = NULL;
+  spte->file = file;
+  spte->ofs = ofs;
+  spte->read_bytes = read_bytes;
+  spte->zero_bytes = zero_bytes;
 
   if (hash_insert (spt, &spte->hash_elem) != NULL)
     {
@@ -175,6 +179,19 @@ spt_install_frame (struct hash *spt, void *upage, void *kpage, bool writable)
     }
 
   return true;
+}
+
+/** Removes and frees the SPT entry at UPAGE (caller must already have
+   unmapped and freed any resident frame). */
+void
+spt_remove_page (struct hash *spt, void *upage)
+{
+  struct spt_entry *spte = spt_find_page (spt, upage);
+  if (spte != NULL)
+    {
+      hash_delete (spt, &spte->hash_elem);
+      free (spte);
+    }
 }
 
 /** Loads the page containing UPAGE into a physical frame and maps it into
@@ -205,6 +222,7 @@ spt_load_page_ex (struct hash *spt, void *upage, bool keep_pinned)
       break;
 
     case PAGE_FILE:
+    case PAGE_MMAP:
       kpage = frame_alloc (PAL_USER, spte->upage, spte);
       if (kpage == NULL)
         return false;
@@ -236,6 +254,7 @@ spt_load_page_ex (struct hash *spt, void *upage, bool keep_pinned)
       if (kpage == NULL)
         return false;
       swap_in (spte->swap_slot, kpage);
+      spte->type = PAGE_ZERO;
       break;
 
     default:

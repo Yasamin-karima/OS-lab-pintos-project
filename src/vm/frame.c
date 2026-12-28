@@ -1,10 +1,12 @@
 #include "vm/frame.h"
 #include <stddef.h>
+#include "filesys/file.h"
 #include "threads/malloc.h"
 #include "threads/synch.h"
 #include "threads/thread.h"
 #include "threads/vaddr.h"
 #include "userprog/pagedir.h"
+#include "userprog/syscall.h"
 #include "vm/page.h"
 #include "vm/swap.h"
 
@@ -117,7 +119,20 @@ frame_evict_locked (void)
   bool dirty = (owner->pagedir != NULL)
                && pagedir_is_dirty (owner->pagedir, upage);
 
-  if (spte->type == PAGE_FILE && (!spte->writable || !dirty))
+  if (spte->type == PAGE_MMAP)
+    {
+      if (dirty)
+        {
+          lock_acquire (&filesys_lock);
+          file_write_at (spte->file, kpage, spte->read_bytes, spte->ofs);
+          lock_release (&filesys_lock);
+          if (owner->pagedir != NULL)
+            pagedir_set_dirty (owner->pagedir, upage, false);
+        }
+      spte->is_loaded = false;
+      spte->kpage = NULL;
+    }
+  else if (spte->type == PAGE_FILE && (!spte->writable || !dirty))
     {
       /* Clean read-only (or unmodified writable) file page: discard and
          re-read from PAGE_FILE on next fault. */

@@ -218,6 +218,9 @@ process_exit (void)
     lock_release (&filesys_lock);
 
   #ifdef VM
+  /* Unmap all remaining mmap regions (writing back dirty pages) BEFORE
+     destroying the SPT and pagedir. */
+  syscall_munmap_all ();
   /* Destroy SPT before closing exec_file and destroying pagedir. */
   spt_destroy (&cur->spt);
 #endif
@@ -487,7 +490,9 @@ done:
 
 /** load() helpers. */
 
+#ifndef VM
 static bool install_page (void *upage, void *kpage, bool writable);
+#endif
 
 /** Checks whether PHDR describes a valid, loadable segment in
    FILE and returns true if so, false otherwise. */
@@ -691,6 +696,7 @@ setup_stack (void **esp, int argc, char **argv)
   return success;
 }
 
+#ifndef VM
 /** Adds a mapping from user virtual address UPAGE to kernel
    virtual address KPAGE to the page table.
    If WRITABLE is true, the user process may modify the page;
@@ -710,3 +716,4 @@ install_page (void *upage, void *kpage, bool writable)
   return (pagedir_get_page (t->pagedir, upage) == NULL
           && pagedir_set_page (t->pagedir, upage, kpage, writable));
 }
+#endif
